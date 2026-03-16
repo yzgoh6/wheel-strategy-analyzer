@@ -36,7 +36,7 @@ export default function Home() {
   const [error, setError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Try to load data.json on mount
+  // Try to load data.json on mount — only use it if it has actual option data
   useEffect(() => {
     const controller = new AbortController();
     fetch("/data.json", { signal: controller.signal })
@@ -45,7 +45,11 @@ export default function Home() {
         return res.json();
       })
       .then((json: unknown) => {
-        if (isAnalyzerData(json)) setData(json);
+        if (!isAnalyzerData(json)) return;
+        const d = json as AnalyzerData;
+        const hasOptions = Object.values(d.puts).some((b) => b.length > 0)
+          || Object.values(d.calls).some((b) => b.length > 0);
+        if (hasOptions) setData(d);
       })
       .catch(() => {
         // Fall back to demo data (already set)
@@ -74,7 +78,14 @@ export default function Home() {
         throw new Error(errObj?.error || "Analysis failed");
       }
       if (!isAnalyzerData(json)) throw new Error("Invalid response shape from API");
-      setData(json);
+      const result = json as AnalyzerData;
+      const hasOptions = Object.values(result.puts).some((b) => b.length > 0)
+        || Object.values(result.calls).some((b) => b.length > 0);
+      if (!hasOptions) {
+        setError(`No options found for ${result.symbol} within the delta filter range`);
+        return;
+      }
+      setData(result);
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === "AbortError") {
         setError("Request timed out");

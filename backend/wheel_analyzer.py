@@ -313,10 +313,18 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
             bid = safe_float(row.get("bid"))
             ask = safe_float(row.get("ask"))
             mid = (bid + ask) / 2.0
+            # Fall back to lastPrice when market is closed (bid/ask = 0)
+            if mid <= 0.01:
+                mid = safe_float(row.get("lastPrice"))
             if mid <= 0.01:
                 continue
 
             iv_val = implied_vol(mid, current_price, strike, T, risk_free_rate, "put")
+            # Fall back to yfinance IV if computed IV is zero, but only if reasonable (5%-500%)
+            if iv_val <= 0:
+                yf_iv = safe_float(row.get("impliedVolatility"))
+                if 0.05 <= yf_iv <= 5.0:
+                    iv_val = yf_iv
             delta_val = bs_delta(current_price, strike, T, risk_free_rate, iv_val if iv_val > 0 else 0.3, "put")
 
             if not (delta_range[0] <= abs(delta_val) <= delta_range[1]):
@@ -354,10 +362,18 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
             bid = safe_float(row.get("bid"))
             ask = safe_float(row.get("ask"))
             mid = (bid + ask) / 2.0
+            # Fall back to lastPrice when market is closed (bid/ask = 0)
+            if mid <= 0.01:
+                mid = safe_float(row.get("lastPrice"))
             if mid <= 0.01:
                 continue
 
             iv_val = implied_vol(mid, current_price, strike, T, risk_free_rate, "call")
+            # Fall back to yfinance IV if computed IV is zero, but only if reasonable (5%-500%)
+            if iv_val <= 0:
+                yf_iv = safe_float(row.get("impliedVolatility"))
+                if 0.05 <= yf_iv <= 5.0:
+                    iv_val = yf_iv
             delta_val = bs_delta(current_price, strike, T, risk_free_rate, iv_val if iv_val > 0 else 0.3, "call")
 
             if not (delta_range[0] <= abs(delta_val) <= delta_range[1]):
