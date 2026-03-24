@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { AnalyzerData, Leg, DteBucket } from "@/types/analyzer";
 import TopCards from "@/components/TopCards";
 import LegSwitcher from "@/components/LegSwitcher";
@@ -9,10 +9,13 @@ import RecommendedCard from "@/components/RecommendedCard";
 import OptionTable from "@/components/OptionTable";
 import WheelSummary from "@/components/WheelSummary";
 import TechnicalLevels from "@/components/TechnicalLevels";
-import DEMO_DATA from "@/data/demo";
+import DashboardSkeleton from "@/components/Skeleton";
+import YieldDeltaScatter from "@/components/ScatterChart";
 
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
 const API_TIMEOUT_MS = 60_000;
+const STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000; // 24 hours
+const WATCHLIST_KEY = "wheel-watchlist-symbols";
 
 function isAnalyzerData(obj: unknown): obj is AnalyzerData {
   if (typeof obj !== "object" || obj === null) return false;
@@ -26,7 +29,7 @@ function isAnalyzerData(obj: unknown): obj is AnalyzerData {
 }
 
 export default function Home() {
-  const [data, setData] = useState<AnalyzerData>(DEMO_DATA);
+  const [data, setData] = useState<AnalyzerData | null>(null);
   const [leg, setLeg] = useState<Leg>("PUT");
   const [dte, setDte] = useState<DteBucket>("2W");
   const [loading, setLoading] = useState(false);
@@ -35,6 +38,43 @@ export default function Home() {
   const [units, setUnits] = useState("");
   const [error, setError] = useState("");
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Watchlist state
+  const [watchlist, setWatchlist] = useState<Map<string, AnalyzerData>>(new Map());
+  const [watchlistLoading, setWatchlistLoading] = useState<Set<string>>(new Set());
+
+  // Staleness check
+  const isStale =
+    data !== null &&
+    Date.now() - new Date(data.generated_at).getTime() > STALE_THRESHOLD_MS;
+
+  // Restore watchlist from localStorage on mount — fetch fresh data for each
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(WATCHLIST_KEY);
+      if (saved) {
+        const symbols: string[] = JSON.parse(saved);
+        if (Array.isArray(symbols) && symbols.length > 0) {
+          symbols.forEach((sym) => {
+            handleWatchlistRefresh(sym);
+          });
+        }
+      }
+    } catch {
+      // Ignore localStorage errors
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Persist watchlist symbols to localStorage
+  useEffect(() => {
+    const symbols = Array.from(watchlist.keys());
+    if (symbols.length > 0) {
+      localStorage.setItem(WATCHLIST_KEY, JSON.stringify(symbols));
+    } else {
+      localStorage.removeItem(WATCHLIST_KEY);
+    }
+  }, [watchlist]);
 
   // Try to load data.json on mount — only use it if it has actual option data
   useEffect(() => {
@@ -49,27 +89,22 @@ export default function Home() {
         const d = json as AnalyzerData;
         const hasOptions = Object.values(d.puts).some((b) => b.length > 0)
           || Object.values(d.calls).some((b) => b.length > 0);
-        if (hasOptions) setData(d);
+        if (hasOptions) {
+          setData(d);
+          setWatchlist((prev) => new Map(prev).set(d.symbol, d));
+        }
       })
       .catch(() => {
-        // Fall back to demo data (already set)
+        // No data.json available — stay on empty state
       });
     return () => controller.abort();
   }, []);
 
-  const handleAnalyze = async () => {
-    if (!ticker.trim()) return;
-    const cb = costBasis.trim();
-    if (cb && (isNaN(Number(cb)) || Number(cb) <= 0)) {
-      setError("Cost basis must be a positive number");
-      return;
-    }
-    setLoading(true);
-    setError("");
+  const analyzeSymbol = useCallback(async (sym: string, cb?: string) => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), API_TIMEOUT_MS);
     try {
-      const params = new URLSearchParams({ symbol: ticker.trim().toUpperCase() });
+      const params = new URLSearchParams({ symbol: sym });
       if (cb) params.set("cost_basis", cb);
       const res = await fetch(`/api/analyze?${params}`, { signal: controller.signal });
       const json: unknown = await res.json();
@@ -78,7 +113,24 @@ export default function Home() {
         throw new Error(errObj?.error || "Analysis failed");
       }
       if (!isAnalyzerData(json)) throw new Error("Invalid response shape from API");
-      const result = json as AnalyzerData;
+      return json as AnalyzerData;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }, []);
+
+  const handleAnalyze = async () => {
+    if (!ticker.trim()) return;
+    const sym = ticker.trim().toUpperCase();
+    const cb = costBasis.trim();
+    if (cb && (isNaN(Number(cb)) || Number(cb) <= 0)) {
+      setError("Cost basis must be a positive number");
+      return;
+    }
+    setLoading(true);
+    setError("");
+    try {
+      const result = await analyzeSymbol(sym, cb || undefined);
       const hasOptions = Object.values(result.puts).some((b) => b.length > 0)
         || Object.values(result.calls).some((b) => b.length > 0);
       if (!hasOptions) {
@@ -86,6 +138,7 @@ export default function Home() {
         return;
       }
       setData(result);
+      setWatchlist((prev) => new Map(prev).set(result.symbol, result));
     } catch (e: unknown) {
       if (e instanceof DOMException && e.name === "AbortError") {
         setError("Request timed out");
@@ -93,9 +146,41 @@ export default function Home() {
         setError(e instanceof Error ? e.message : "Analysis failed");
       }
     } finally {
-      clearTimeout(timeout);
       setLoading(false);
     }
+  };
+
+  const handleWatchlistClick = (sym: string) => {
+    const entry = watchlist.get(sym);
+    if (entry) {
+      setData(entry);
+      setTicker(sym);
+    }
+  };
+
+  const handleWatchlistRefresh = async (sym: string) => {
+    setWatchlistLoading((prev) => new Set(prev).add(sym));
+    try {
+      const result = await analyzeSymbol(sym);
+      setWatchlist((prev) => new Map(prev).set(sym, result));
+      if (data?.symbol === sym) setData(result);
+    } catch {
+      // Silently fail for background refreshes
+    } finally {
+      setWatchlistLoading((prev) => {
+        const next = new Set(prev);
+        next.delete(sym);
+        return next;
+      });
+    }
+  };
+
+  const handleWatchlistRemove = (sym: string) => {
+    setWatchlist((prev) => {
+      const next = new Map(prev);
+      next.delete(sym);
+      return next;
+    });
   };
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -117,6 +202,7 @@ export default function Home() {
         const parsed: unknown = JSON.parse(ev.target?.result as string);
         if (!isAnalyzerData(parsed)) throw new Error("Invalid data shape");
         setData(parsed);
+        setWatchlist((prev) => new Map(prev).set(parsed.symbol, parsed));
       } catch {
         setError("Invalid or malformed JSON file");
       } finally {
@@ -127,7 +213,7 @@ export default function Home() {
     reader.readAsText(file);
   };
 
-  const options = leg === "PUT" ? data.puts[dte] || [] : data.calls[dte] || [];
+  const options = data ? (leg === "PUT" ? data.puts[dte] || [] : data.calls[dte] || []) : [];
   const topPick = options.length ? options[0] : null;
   const accentBg = leg === "PUT" ? "bg-accent-put" : "bg-accent-call";
 
@@ -136,20 +222,33 @@ export default function Home() {
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">
-            {data.symbol}{" "}
-            <span className="text-text-secondary font-normal text-lg">
-              {data.company_name}
-            </span>
-          </h1>
-          <div className="text-sm text-text-muted mt-0.5">
-            <span className="font-mono text-text-primary text-lg font-semibold">
-              ${data.current_price.toFixed(2)}
-            </span>
-            <span className="ml-3">
-              Updated {new Date(data.generated_at).toLocaleString()}
-            </span>
-          </div>
+          {data ? (
+            <>
+              <h1 className="text-2xl font-bold tracking-tight">
+                {data.symbol}{" "}
+                <span className="text-text-secondary font-normal text-lg">
+                  {data.company_name}
+                </span>
+              </h1>
+              <div className="text-sm text-text-muted mt-0.5">
+                <span className="font-mono text-text-primary text-lg font-semibold">
+                  ${data.current_price.toFixed(2)}
+                </span>
+                <span className="ml-3">
+                  Updated {new Date(data.generated_at).toLocaleString()}
+                </span>
+                {data.earnings_date && (
+                  <span className="ml-3 text-yellow-400">
+                    Earnings {data.earnings_date}
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
+            <h1 className="text-2xl font-bold tracking-tight">
+              Wheel Strategy Analyzer
+            </h1>
+          )}
         </div>
         <div className="flex items-center gap-2">
           <input
@@ -203,6 +302,48 @@ export default function Home() {
         </div>
       </div>
 
+      {/* Watchlist bar */}
+      {watchlist.size > 0 && (
+        <div className="flex items-center gap-2 flex-wrap">
+          {Array.from(watchlist.entries()).map(([sym, entry]) => {
+            const isActive = sym === data?.symbol;
+            const isRefreshing = watchlistLoading.has(sym);
+            const topScore = Math.max(
+              ...Object.values(entry.puts).flatMap((b) => b.map((o) => o.score)),
+              ...Object.values(entry.calls).flatMap((b) => b.map((o) => o.score)),
+              0,
+            );
+            return (
+              <div
+                key={sym}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-mono cursor-pointer transition-colors border-0.5 ${
+                  isActive
+                    ? "bg-accent-put-dim border-accent-put text-accent-put"
+                    : "bg-surface-card border-border text-text-secondary hover:text-text-primary hover:bg-surface-hover"
+                }`}
+              >
+                <span onClick={() => handleWatchlistClick(sym)}>{sym}</span>
+                <span className="text-xs text-text-muted">{topScore.toFixed(0)}</span>
+                <button
+                  onClick={(e) => { e.stopPropagation(); handleWatchlistRefresh(sym); }}
+                  className="text-text-muted hover:text-text-primary text-xs ml-1"
+                  title="Refresh"
+                >
+                  {isRefreshing ? "..." : "\u21BB"}
+                </button>
+                <button
+                  onClick={(e) => { e.stopPropagation(); handleWatchlistRemove(sym); }}
+                  className="text-text-muted hover:text-red-400 text-xs"
+                  title="Remove"
+                >
+                  \u00D7
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Error message */}
       {error && (
         <div className="bg-red-500/10 border-0.5 border-red-500/30 rounded-lg px-4 py-2 text-sm text-red-400">
@@ -210,31 +351,75 @@ export default function Home() {
         </div>
       )}
 
-      {/* Top metric cards */}
-      <TopCards
-        ivRank={data.iv_rank}
-        atmIv={data.atm_iv}
-        support={data.primary_support}
-        resistance={data.primary_resistance}
-      />
+      {/* Staleness warning */}
+      {isStale && data && (
+        <div className="bg-yellow-500/10 border-0.5 border-yellow-500/30 rounded-lg px-4 py-2 text-sm text-yellow-400 flex items-center justify-between">
+          <span>Data is more than 24 hours old (generated {new Date(data.generated_at).toLocaleString()})</span>
+          <button
+            onClick={async () => {
+              setTicker(data.symbol);
+              setLoading(true);
+              setError("");
+              try {
+                const result = await analyzeSymbol(data.symbol);
+                setData(result);
+                setWatchlist((prev) => new Map(prev).set(result.symbol, result));
+              } catch (e: unknown) {
+                setError(e instanceof Error ? e.message : "Analysis failed");
+              } finally {
+                setLoading(false);
+              }
+            }}
+            className="px-3 py-1 text-xs bg-yellow-500/20 rounded hover:bg-yellow-500/30 transition-colors"
+          >
+            Re-analyze
+          </button>
+        </div>
+      )}
 
-      {/* Wheel Summary (only if cost_basis present) */}
-      {data.wheel_summary && <WheelSummary summary={data.wheel_summary} units={Number(units) || 0} />}
+      {/* Loading skeleton or content */}
+      {loading ? (
+        <DashboardSkeleton />
+      ) : !data ? (
+        <div className="flex flex-col items-center justify-center py-24 text-center space-y-4">
+          <div className="text-5xl font-bold text-text-muted opacity-30">&#x2699;</div>
+          <div className="text-text-secondary text-lg">Enter a ticker to get started</div>
+          <div className="text-text-muted text-sm">
+            Type a symbol above and click Analyze, or upload a JSON file
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* Top metric cards */}
+          <TopCards
+            ivRank={data.iv_rank}
+            atmIv={data.atm_iv}
+            support={data.primary_support}
+            resistance={data.primary_resistance}
+          />
 
-      {/* Controls */}
-      <div className="flex items-center justify-between">
-        <LegSwitcher active={leg} onChange={setLeg} />
-        <DteTabs active={dte} onChange={setDte} accent={accentBg} />
-      </div>
+          {/* Wheel Summary (only if cost_basis present) */}
+          {data.wheel_summary && <WheelSummary summary={data.wheel_summary} units={Number(units) || 0} />}
 
-      {/* Recommended card */}
-      <RecommendedCard option={topPick} leg={leg} currentPrice={data.current_price} />
+          {/* Controls */}
+          <div className="flex items-center justify-between">
+            <LegSwitcher active={leg} onChange={setLeg} />
+            <DteTabs active={dte} onChange={setDte} accent={accentBg} />
+          </div>
 
-      {/* Options table */}
-      <OptionTable options={options} leg={leg} />
+          {/* Recommended card */}
+          <RecommendedCard option={topPick} leg={leg} currentPrice={data.current_price} />
 
-      {/* Technical levels */}
-      <TechnicalLevels levels={data.technical_levels} currentPrice={data.current_price} />
+          {/* Options table */}
+          <OptionTable options={options} leg={leg} />
+
+          {/* Scatter plot */}
+          <YieldDeltaScatter options={options} leg={leg} />
+
+          {/* Technical levels */}
+          <TechnicalLevels levels={data.technical_levels} currentPrice={data.current_price} />
+        </>
+      )}
 
       {/* Footer */}
       <div className="text-center text-xs text-text-muted py-4">

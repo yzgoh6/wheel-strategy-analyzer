@@ -42,7 +42,7 @@ export default function RecommendedCard({ option, leg, currentPrice }: Recommend
           {otmPct.toFixed(1)}% OTM
         </span>
       </div>
-      <div className="grid grid-cols-4 gap-4">
+      <div className="grid grid-cols-5 gap-4">
         <div>
           <div className="text-xs text-text-muted mb-0.5">Premium</div>
           <div className="font-mono text-sm">${option.mid.toFixed(2)}</div>
@@ -58,6 +58,12 @@ export default function RecommendedCard({ option, leg, currentPrice }: Recommend
         <div>
           <div className="text-xs text-text-muted mb-0.5">Delta</div>
           <div className="font-mono text-sm">{option.delta.toFixed(3)}</div>
+        </div>
+        <div>
+          <div className="text-xs text-text-muted mb-0.5">PoP</div>
+          <div className={`font-mono text-sm ${(option.pop ?? 0) >= 70 ? "text-accent-put" : ""}`}>
+            {(option.pop ?? 0).toFixed(1)}%
+          </div>
         </div>
       </div>
     </div>

@@ -11,7 +11,9 @@ import argparse
 import json
 import logging
 import math
+import os
 import sys
+import time
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -58,6 +60,18 @@ def bs_delta(S, K, T, r, sigma, option_type="put"):
     if option_type == "call":
         return norm.cdf(d1)
     return norm.cdf(d1) - 1.0
+
+
+def bs_pop(S, K, T, r, sigma, option_type="put"):
+    """Probability of profit for a short option position (0.0 to 1.0)."""
+    if T <= 0 or sigma <= 0:
+        if option_type == "put":
+            return 1.0 if S > K else 0.0
+        return 1.0 if S < K else 0.0
+    d2 = (math.log(S / K) + (r - 0.5 * sigma ** 2) * T) / (sigma * math.sqrt(T))
+    if option_type == "put":
+        return float(norm.cdf(d2))    # P(S_T > K)
+    return float(norm.cdf(-d2))       # P(S_T < K)
 
 
 def implied_vol(market_price, S, K, T, r, option_type="put"):
@@ -251,6 +265,7 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
     Returns a dict ready to be serialized to JSON.
     """
     ticker = yf.Ticker(symbol)
+    today = datetime.today().date()
 
     # Current price
     info = ticker.info
@@ -269,6 +284,17 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
     # Fetch 1Y history once, reuse for HV rank and technical levels (#11)
     hist_1y = ticker.history(period="1y")
 
+    # Earnings date
+    earnings_date = None
+    try:
+        earnings_dates = ticker.get_earnings_dates(limit=4)
+        if earnings_dates is not None and not earnings_dates.empty:
+            future_dates = [d.date() for d in earnings_dates.index if d.date() >= today]
+            if future_dates:
+                earnings_date = min(future_dates)
+    except Exception:
+        pass
+
     # HV Rank (renamed from misleading "IV Rank")
     hv_rank, atm_hv = compute_hv_rank(ticker, hist_1y)
 
@@ -284,7 +310,6 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
     if not expirations:
         raise ValueError(f"No options available for {symbol}")
 
-    today = datetime.today().date()
     max_dte = 45  # Only look at expirations within 45 days
 
     puts_by_dte = {"1W": [], "2W": [], "1M": []}
@@ -334,6 +359,7 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
             annual_yield = premium_yield * (365.0 / dte)
             win_prob = 1.0 - abs(delta_val)
             k = kelly_fraction(win_prob, mid / strike, 1.0 - (strike - mid) / strike)
+            pop_val = bs_pop(current_price, strike, T, risk_free_rate, iv_val if iv_val > 0 else 0.3, "put")
 
             entry = {
                 "strike": round(strike, 2),
@@ -346,9 +372,11 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
                 "open_interest": int(safe_float(row.get("openInterest"))),
                 "iv": round(iv_val * 100, 1),
                 "delta": round(delta_val, 3),
+                "pop": round(pop_val * 100, 1),
                 "premium_yield": round(premium_yield, 2),
                 "annual_yield": round(annual_yield, 1),
                 "kelly": round(k, 4),
+                "crosses_earnings": earnings_date is not None and exp_date >= earnings_date,
                 "score": 0,
             }
             entry["score"] = score_option(entry, hv_rank)
@@ -383,6 +411,7 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
             annual_yield = premium_yield * (365.0 / dte)
             win_prob = 1.0 - abs(delta_val)
             k = kelly_fraction(win_prob, mid / strike, (strike - mid) / strike)
+            pop_val = bs_pop(current_price, strike, T, risk_free_rate, iv_val if iv_val > 0 else 0.3, "call")
 
             entry = {
                 "strike": round(strike, 2),
@@ -395,9 +424,11 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
                 "open_interest": int(safe_float(row.get("openInterest"))),
                 "iv": round(iv_val * 100, 1),
                 "delta": round(delta_val, 3),
+                "pop": round(pop_val * 100, 1),
                 "premium_yield": round(premium_yield, 2),
                 "annual_yield": round(annual_yield, 1),
                 "kelly": round(k, 4),
+                "crosses_earnings": earnings_date is not None and exp_date >= earnings_date,
                 "score": 0,
             }
             entry["score"] = score_option(entry, hv_rank)
@@ -420,6 +451,7 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
         "primary_support": primary_support,
         "primary_resistance": primary_resistance,
         "technical_levels": tech_levels,
+        "earnings_date": earnings_date.isoformat() if earnings_date else None,
         "puts": puts_by_dte,
         "calls": calls_by_dte,
     }
@@ -449,6 +481,40 @@ def analyze(symbol, cost_basis=None, risk_free_rate=0.05, delta_range=(0.15, 0.4
 
 
 # ---------------------------------------------------------------------------
+# Response cache
+# ---------------------------------------------------------------------------
+
+CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".cache")
+CACHE_TTL = 300  # 5 minutes
+
+
+def _cache_key(symbol, **kwargs):
+    """Build a cache filename that includes parameter variations."""
+    parts = [symbol.upper()]
+    if kwargs.get("cost_basis") is not None:
+        parts.append(f"cb{kwargs['cost_basis']}")
+    dr = kwargs.get("delta_range")
+    if dr and dr != (0.15, 0.40):
+        parts.append(f"d{dr[0]}-{dr[1]}")
+    return "_".join(parts) + ".json"
+
+
+def get_cached_or_analyze(symbol, use_cache=True, **kwargs):
+    """Return cached result if fresh, otherwise run full analysis and cache."""
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    cache_file = os.path.join(CACHE_DIR, _cache_key(symbol, **kwargs))
+    if use_cache and os.path.exists(cache_file):
+        age = time.time() - os.path.getmtime(cache_file)
+        if age < CACHE_TTL:
+            with open(cache_file) as f:
+                return json.load(f)
+    result = analyze(symbol, **kwargs)
+    with open(cache_file, "w") as f:
+        json.dump(result, f)
+    return result
+
+
+# ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
 
@@ -463,12 +529,15 @@ def main():
                         help="Minimum absolute delta filter (default: 0.15)")
     parser.add_argument("--delta-max", type=float, default=0.40,
                         help="Maximum absolute delta filter (default: 0.40)")
+    parser.add_argument("--no-cache", action="store_true",
+                        help="Bypass response cache")
     args = parser.parse_args()
 
     print(f"Analyzing {args.symbol.upper()}...")
     try:
-        result = analyze(
+        result = get_cached_or_analyze(
             args.symbol,
+            use_cache=not args.no_cache,
             cost_basis=args.cost_basis,
             delta_range=(args.delta_min, args.delta_max),
         )

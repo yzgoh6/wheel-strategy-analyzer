@@ -22,12 +22,24 @@ const OptionRow = memo(function OptionRow({
       }`}
     >
       <td className="px-4 py-2.5 font-mono font-medium">${opt.strike.toFixed(2)}</td>
-      <td className="px-4 py-2.5 text-text-secondary">{opt.expiry}</td>
+      <td className="px-4 py-2.5 text-text-secondary">
+        <span className="inline-flex items-center gap-1.5">
+          {opt.expiry}
+          {opt.crosses_earnings && (
+            <span className="inline-flex items-center justify-center w-4 h-4 rounded text-[10px] font-bold bg-yellow-500/20 text-yellow-400" title="Expiry crosses earnings date">
+              E
+            </span>
+          )}
+        </span>
+      </td>
       <td className="px-4 py-2.5 font-mono text-right">{opt.bid.toFixed(2)}</td>
       <td className="px-4 py-2.5 font-mono text-right">{opt.ask.toFixed(2)}</td>
       <td className="px-4 py-2.5 font-mono text-right font-medium">{opt.mid.toFixed(2)}</td>
       <td className="px-4 py-2.5 font-mono text-right">{opt.iv.toFixed(1)}%</td>
       <td className="px-4 py-2.5 font-mono text-right">{opt.delta.toFixed(3)}</td>
+      <td className={`px-4 py-2.5 font-mono text-right ${(opt.pop ?? 0) >= 70 ? "text-accent-put" : ""}`}>
+        {(opt.pop ?? 0).toFixed(1)}%
+      </td>
       <td className="px-4 py-2.5 font-mono text-right">{opt.premium_yield.toFixed(2)}%</td>
       <td className="px-4 py-2.5 font-mono text-right">{opt.annual_yield.toFixed(1)}%</td>
       <td className="px-4 py-2.5 font-mono text-right text-text-secondary">{opt.volume}</td>
@@ -76,6 +88,7 @@ export default function OptionTable({ options, leg }: OptionTableProps) {
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Mid</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">IV</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Delta</th>
+              <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">PoP</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Yield</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Annual</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Vol</th>

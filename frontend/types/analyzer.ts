@@ -9,9 +9,11 @@ export interface OptionEntry {
   open_interest: number;
   iv: number;
   delta: number;
+  pop: number;
   premium_yield: number;
   annual_yield: number;
   kelly: number;
+  crosses_earnings?: boolean;
   score: number;
 }
 
@@ -45,9 +47,16 @@ export interface AnalyzerData {
   primary_support: number;
   primary_resistance: number;
   technical_levels: TechnicalLevels;
+  earnings_date?: string | null;
   puts: Record<string, OptionEntry[]>;
   calls: Record<string, OptionEntry[]>;
   wheel_summary?: WheelSummary;
+}
+
+export interface WatchlistEntry {
+  symbol: string;
+  data: AnalyzerData;
+  loading: boolean;
 }
 
 export type Leg = "PUT" | "CALL";
