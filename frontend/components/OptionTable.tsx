@@ -2,6 +2,7 @@
 
 import { memo } from "react";
 import { OptionEntry, Leg } from "@/types/analyzer";
+import InfoTip from "@/components/InfoTip";
 
 interface OptionTableProps {
   options: OptionEntry[];
@@ -88,12 +89,22 @@ export default function OptionTable({ options, leg }: OptionTableProps) {
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Mid</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">IV</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Delta</th>
-              <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">PoP</th>
+              <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">
+                <span className="inline-flex items-center gap-1 justify-end">
+                  PoP
+                  <InfoTip size="md" text="Probability of Profit — chance the option expires worthless and you keep the full premium. Calculated via Black-Scholes N(d2). Higher = safer but lower premium." />
+                </span>
+              </th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Yield</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Annual</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">Vol</th>
               <th className="text-right px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider">OI</th>
-              <th className="px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider w-28">Score</th>
+              <th className="px-4 py-3 text-xs text-text-muted font-medium uppercase tracking-wider w-28">
+                <span className="inline-flex items-center gap-1">
+                  Score
+                  <InfoTip size="md" text="Composite score (0-100): Premium Yield 30% + Delta Safety 25% + HV Rank 20% + Kelly Criterion 15% + Volume 10%. Higher score = better risk/reward." />
+                </span>
+              </th>
             </tr>
           </thead>
           <tbody>

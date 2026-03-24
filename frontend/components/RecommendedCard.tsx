@@ -1,6 +1,7 @@
 "use client";
 
 import { OptionEntry, Leg } from "@/types/analyzer";
+import InfoTip from "@/components/InfoTip";
 
 interface RecommendedCardProps {
   option: OptionEntry | null;
@@ -30,7 +31,10 @@ export default function RecommendedCard({ option, leg, currentPrice }: Recommend
           <span className={`text-xs font-semibold uppercase tracking-wider ${accentText}`}>
             Top Pick
           </span>
-          <span className="text-xs text-text-muted">Score: {option.score}</span>
+          <span className="text-xs text-text-muted inline-flex items-center gap-1">
+            Score: {option.score}
+            <InfoTip text="Composite score (0-100): Premium Yield 30% + Delta Safety 25% + HV Rank 20% + Kelly Criterion 15% + Volume 10%." />
+          </span>
         </div>
         <span className="text-xs text-text-muted">{option.expiry} · {option.dte}d</span>
       </div>
@@ -60,7 +64,10 @@ export default function RecommendedCard({ option, leg, currentPrice }: Recommend
           <div className="font-mono text-sm">{option.delta.toFixed(3)}</div>
         </div>
         <div>
-          <div className="text-xs text-text-muted mb-0.5">PoP</div>
+          <div className="text-xs text-text-muted mb-0.5 inline-flex items-center gap-1">
+            PoP
+            <InfoTip text="Probability of Profit — chance the option expires worthless and you keep the full premium." />
+          </div>
           <div className={`font-mono text-sm ${(option.pop ?? 0) >= 70 ? "text-accent-put" : ""}`}>
             {(option.pop ?? 0).toFixed(1)}%
           </div>

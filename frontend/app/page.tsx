@@ -326,17 +326,17 @@ export default function Home() {
                 <span className="text-xs text-text-muted">{topScore.toFixed(0)}</span>
                 <button
                   onClick={(e) => { e.stopPropagation(); handleWatchlistRefresh(sym); }}
-                  className="text-text-muted hover:text-text-primary text-xs ml-1"
+                  className="text-text-muted hover:text-text-primary text-sm ml-1 leading-none"
                   title="Refresh"
                 >
                   {isRefreshing ? "..." : "\u21BB"}
                 </button>
                 <button
                   onClick={(e) => { e.stopPropagation(); handleWatchlistRemove(sym); }}
-                  className="text-text-muted hover:text-red-400 text-xs"
+                  className="text-text-muted hover:text-red-400 text-sm leading-none"
                   title="Remove"
                 >
-                  \u00D7
+                  {"\u00d7"}
                 </button>
               </div>
             );

@@ -21,3 +21,6 @@ Thumbs.db
 
 # Generated data
 frontend/public/data.json
+
+# Backend cache
+backend/.cache/
